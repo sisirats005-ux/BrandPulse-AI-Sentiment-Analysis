@@ -205,7 +205,6 @@ def hourly_trend(buffer_df: pd.DataFrame) -> pd.DataFrame:
             pivot[col] = 0
     pivot = pivot[["positive", "neutral", "negative"]]
     pct = pivot.div(pivot.sum(axis=1), axis=0) * 100
-    pct.index = pct.index.strftime("%H:%M")
     return pct.round(1)
 
 
@@ -861,20 +860,16 @@ def _build_tradeoff_insight(models: dict) -> html.Div:
 def _build_overview_kpis() -> list:
     if not metadata:
         return [create_kpi_card_new("No Data", "N/A")]
-    kpis = [
-        create_kpi_card_new(
-            "Total Tweets", f"{metadata.get('dataset_size', 0):,}", "total"
-        ),
-        create_kpi_card_new(
-            "Positive", f"{metadata.get('positive_count', 0):,}", "positive"
-        ),
-        create_kpi_card_new(
-            "Neutral", f"{metadata.get('neutral_count', 0):,}", "neutral"
-        ),
-        create_kpi_card_new(
-            "Negative", f"{metadata.get('negative_count', 0):,}", "negative"
-        ),
-    ]
+    kpis = []
+    if OVERVIEW_DF is not None:
+        counts = OVERVIEW_DF["airline_sentiment"].value_counts()
+        kpis.append(
+            create_kpi_card_new("Total Tweets", f"{len(OVERVIEW_DF):,}", "total")
+        )
+        for name in ["positive", "neutral", "negative"]:
+            kpis.append(
+                create_kpi_card_new(name.capitalize(), f"{counts.get(name, 0):,}", name)
+            )
     if metadata.get("models", {}).get("logistic_regression"):
         lr = metadata["models"]["logistic_regression"]
         kpis.append(
@@ -901,12 +896,12 @@ def _empty_chart(message: str = "No data") -> go.Figure:
 
 
 def _build_overview_trend_figure() -> go.Figure:
+    """Share of each sentiment per day, from the tweets' own dates."""
     if OVERVIEW_DF is None:
         return _empty_chart()
-    try:
-        return create_trend_chart(hourly_trend(OVERVIEW_DF))
-    except Exception:
-        return _empty_chart()
+    day = OVERVIEW_DF["tweet_created"].str[:10]
+    pct = pd.crosstab(day, OVERVIEW_DF["airline_sentiment"], normalize="index") * 100
+    return create_trend_chart(pct.round(1))
 
 
 def _build_overview_distribution_figure() -> go.Figure:
@@ -1057,23 +1052,60 @@ def _build_comparison_content() -> html.Div:
 
 
 def _build_error_content() -> html.Div:
-    if not error_data:
+    result = error_data.get("models", {}).get("logistic_regression")
+    if not result:
         return html.Div(
             "No error analysis data available.", className="bp-alert bp-alert-info"
         )
+    classes = error_data["classes"]
+    matrix = np.array(result["confusion_matrix"])
+    wrong = int(matrix.sum() - np.trace(matrix))
+    examples = [
+        html.Div(
+            [
+                html.Div(ex["tweet"], style={"fontSize": "13px"}),
+                html.Div(
+                    f"Actual: {ex['actual']} · Predicted: {ex['predicted']} "
+                    f"({ex['confidence']*100:.0f}%)",
+                    style={"fontSize": "11.5px", "color": "var(--text-secondary)"},
+                ),
+            ],
+            className="bp-card",
+            style={"marginBottom": "6px", "padding": "10px 14px"},
+        )
+        for ex in result["misclassified_examples"][:10]
+    ]
     return html.Div(
         [
             html.Div(
-                f"Misclassifications: {error_data.get('total_misclassified', 0)}",
+                f"Misclassified: {wrong:,} of {int(matrix.sum()):,} test tweets",
                 className="bp-card",
                 style={"marginBottom": "20px"},
             ),
             html.Div(
-                "Model errors are documented and analyzed in the error analysis output.",
-                className="bp-alert bp-alert-info",
+                [
+                    html.H3("Confusion Matrix", className="bp-chart-title"),
+                    dcc.Graph(
+                        figure=create_confusion_matrix_heatmap(
+                            matrix.tolist(), classes, ""
+                        ),
+                        config={"displayModeBar": False, "responsive": True},
+                    ),
+                ],
+                className="bp-chart-card",
+                style={"marginBottom": "20px"},
             ),
+            html.H3("Misclassified Examples", className="bp-chart-title"),
+            *examples,
         ]
     )
+
+
+def _dataset_date_range() -> str:
+    if OVERVIEW_DF is None:
+        return "N/A"
+    days = pd.to_datetime(OVERVIEW_DF["tweet_created"].str[:10])
+    return f"{days.min():%d %b} – {days.max():%d %b %Y}"
 
 
 def _build_about_content() -> html.Div:
@@ -1088,10 +1120,7 @@ def _build_about_content() -> html.Div:
                     create_kpi_card_new(
                         "Dataset Size", f"{metadata.get('dataset_size', 0):,}"
                     ),
-                    create_kpi_card_new("Features", str(metadata.get("features", 0))),
-                    create_kpi_card_new(
-                        "Date Range", metadata.get("date_range", "N/A")
-                    ),
+                    create_kpi_card_new("Date Range", _dataset_date_range()),
                 ],
                 className="bp-kpi-grid",
             ),
@@ -1160,54 +1189,10 @@ app.layout = html.Div(
         dcc.Store(id="session-state", data={"stream_buffer": []}),
         dcc.Store(id="batch-data-store"),
         dcc.Store(id="current-tab", data="overview"),
-        # Header
-        html.Div(
-            html.Div(
-                [
-                    html.Div(
-                        [
-                            html.Span("Brand Intelligence", className="bp-eyebrow"),
-                            html.Span("Sentiment Analytics"),
-                        ],
-                        className="bp-header-title",
-                    ),
-                    html.Div(
-                        className="bp-pulse-trace",
-                        title="Live signal — two channels, one system",
-                    ),
-                    html.Div(
-                        [
-                            html.Div(
-                                [
-                                    html.Span(className="bp-status-dot"),
-                                    html.Span("System Online"),
-                                ],
-                                className="bp-status-pill",
-                            ),
-                            html.Div(
-                                dcc.Dropdown(
-                                    id="model-selector",
-                                    options=[
-                                        {"label": m, "value": m}
-                                        for m in available_models
-                                    ],
-                                    value=(
-                                        available_models[0]
-                                        if available_models
-                                        else None
-                                    ),
-                                    clearable=False,
-                                    className="bp-form-select",
-                                ),
-                                className="bp-model-select-wrap",
-                            ),
-                        ],
-                        className="bp-header-right",
-                    ),
-                ],
-                className="bp-header-content",
-            ),
-            className="bp-header",
+        # Only one model is deployed, so there is nothing for the user to pick.
+        dcc.Store(
+            id="model-selector",
+            data=available_models[0] if available_models else None,
         ),
         # Sidebar
         html.Div(
@@ -1218,52 +1203,18 @@ app.layout = html.Div(
                         html.Div(
                             [
                                 html.Span("BrandPulse AI", className="bp-brand-name"),
-                                html.Span(
-                                    "AI-Powered Sentiment Intelligence",
-                                    className="bp-brand-sub",
-                                ),
                             ],
                             className="bp-brand-text",
                         ),
                     ],
                     className="bp-brand",
                 ),
-                html.Div("Navigation", className="bp-sidebar-title"),
                 html.Div(
                     [
                         _nav_button(key, label, icon, active=(key == "overview"))
                         for key, label, icon in NAV_ITEMS
                     ],
                     className="bp-nav",
-                ),
-                html.Div(
-                    [
-                        html.Div(
-                            "Model Legend",
-                            className="bp-sidebar-title",
-                            style={"margin": "0 0 8px 6px"},
-                        ),
-                        html.Div(
-                            [
-                                html.Div(
-                                    [
-                                        html.Span(className="bp-model-dot a"),
-                                        html.Span("Logistic Regression"),
-                                    ],
-                                    className="bp-model-tag",
-                                ),
-                                html.Div(
-                                    [
-                                        html.Span(className="bp-model-dot b"),
-                                        html.Span("BiLSTM"),
-                                    ],
-                                    className="bp-model-tag",
-                                ),
-                            ],
-                            className="bp-model-tags",
-                        ),
-                    ],
-                    className="bp-sidebar-footer",
                 ),
             ],
             className="bp-sidebar",
@@ -1284,10 +1235,6 @@ app.layout = html.Div(
                                             html.H2(
                                                 "Overview", className="bp-page-title"
                                             ),
-                                            html.P(
-                                                "Sentiment analysis dashboard for brand intelligence",
-                                                className="bp-page-subtitle",
-                                            ),
                                         ],
                                         className="bp-page-header",
                                     ),
@@ -1301,7 +1248,7 @@ app.layout = html.Div(
                                             html.Div(
                                                 [
                                                     html.H3(
-                                                        "24-Hour Sentiment Trend",
+                                                        "Daily Sentiment Trend (%)",
                                                         className="bp-chart-title",
                                                     ),
                                                     dcc.Graph(
@@ -1342,10 +1289,6 @@ app.layout = html.Div(
                                                 "Single Prediction",
                                                 className="bp-page-title",
                                             ),
-                                            html.P(
-                                                "Analyze the sentiment of a single tweet",
-                                                className="bp-page-subtitle",
-                                            ),
                                         ],
                                         className="bp-page-header",
                                     ),
@@ -1374,18 +1317,6 @@ app.layout = html.Div(
                                                         className="bp-button bp-button-primary",
                                                         style={"marginTop": "12px"},
                                                     ),
-                                                    html.Div(
-                                                        [
-                                                            html.Span(
-                                                                className="bp-icon icon-model"
-                                                            ),
-                                                            html.Span(
-                                                                "Tip: try slang, emoji, or sarcasm to see how the model handles it.",
-                                                                className="bp-hint-text",
-                                                            ),
-                                                        ],
-                                                        className="bp-hint-row",
-                                                    ),
                                                 ],
                                                 className="bp-card",
                                             ),
@@ -1395,7 +1326,7 @@ app.layout = html.Div(
                                                     children=create_empty_state(
                                                         "icon-predict",
                                                         "No prediction yet",
-                                                        "Enter a tweet on the left and click Analyze to see the predicted sentiment, class probabilities, and cleaned text here.",
+                                                        "Enter a tweet and click Analyze.",
                                                     ),
                                                 ),
                                                 type="circle",
@@ -1416,10 +1347,6 @@ app.layout = html.Div(
                                             html.H2(
                                                 "Batch Analysis",
                                                 className="bp-page-title",
-                                            ),
-                                            html.P(
-                                                "Upload a CSV file for bulk sentiment analysis",
-                                                className="bp-page-subtitle",
                                             ),
                                         ],
                                         className="bp-page-header",
@@ -1444,18 +1371,6 @@ app.layout = html.Div(
                                                         className="bp-button bp-button-primary bp-button-block",
                                                         style={"marginTop": "14px"},
                                                     ),
-                                                    html.Div(
-                                                        [
-                                                            html.Span(
-                                                                className="bp-icon icon-dataset"
-                                                            ),
-                                                            html.Span(
-                                                                "Needs a 'text' column; each row is scored independently.",
-                                                                className="bp-hint-text",
-                                                            ),
-                                                        ],
-                                                        className="bp-hint-row",
-                                                    ),
                                                 ],
                                                 className="bp-card",
                                             ),
@@ -1465,7 +1380,7 @@ app.layout = html.Div(
                                                     children=create_empty_state(
                                                         "icon-batch",
                                                         "No file analyzed yet",
-                                                        "Upload a CSV of tweets and click Run Analysis to see the sentiment breakdown, per-row results, and downloadable output here.",
+                                                        "Upload a CSV with a text column, then click Run Analysis.",
                                                     ),
                                                 ),
                                                 type="circle",
@@ -1486,10 +1401,6 @@ app.layout = html.Div(
                                             html.H2(
                                                 "Live Monitor",
                                                 className="bp-page-title",
-                                            ),
-                                            html.P(
-                                                "Real-time sentiment monitoring simulation",
-                                                className="bp-page-subtitle",
                                             ),
                                         ],
                                         className="bp-page-header",
@@ -1537,7 +1448,6 @@ app.layout = html.Div(
                                                                 value=0.5,
                                                                 marks={
                                                                     0.05: "Fast",
-                                                                    0.5: "Normal",
                                                                     1.0: "Slow",
                                                                 },
                                                                 tooltip={
@@ -1577,7 +1487,7 @@ app.layout = html.Div(
                                                 children=create_empty_state(
                                                     "icon-live",
                                                     "Stream not started",
-                                                    "Set your stream size and speed, then click Start to watch simulated tweets get classified in real time.",
+                                                    "Click Start to classify sample tweets.",
                                                 ),
                                             ),
                                         ],
@@ -1595,10 +1505,6 @@ app.layout = html.Div(
                                             html.H2(
                                                 "Model Comparison",
                                                 className="bp-page-title",
-                                            ),
-                                            html.P(
-                                                "Compare TF-IDF Logistic Regression vs LSTM performance",
-                                                className="bp-page-subtitle",
                                             ),
                                         ],
                                         className="bp-page-header",
@@ -1620,10 +1526,6 @@ app.layout = html.Div(
                                                 "Error Analysis",
                                                 className="bp-page-title",
                                             ),
-                                            html.P(
-                                                "Review model misclassifications and limitations",
-                                                className="bp-page-subtitle",
-                                            ),
                                         ],
                                         className="bp-page-header",
                                     ),
@@ -1638,10 +1540,6 @@ app.layout = html.Div(
                                     html.Div(
                                         [
                                             html.H2("About", className="bp-page-title"),
-                                            html.P(
-                                                "Dataset, methodology, and model information",
-                                                className="bp-page-subtitle",
-                                            ),
                                         ],
                                         className="bp-page-header",
                                     ),
@@ -1750,7 +1648,7 @@ app.clientside_callback(
     Output("predict-output", "children"),
     Input("predict-button", "n_clicks"),
     State("predict-textarea", "value"),
-    State("model-selector", "value"),
+    State("model-selector", "data"),
     prevent_initial_call=True,
 )
 def handle_predict(n_clicks, text, model_choice):
@@ -1836,7 +1734,7 @@ def handle_predict(n_clicks, text, model_choice):
 @callback(
     [Output("batch-button", "disabled"), Output("batch-output", "children")],
     [Input("batch-upload", "contents"), Input("batch-button", "n_clicks")],
-    [State("batch-upload", "filename"), State("model-selector", "value")],
+    [State("batch-upload", "filename"), State("model-selector", "data")],
     prevent_initial_call=True,
 )
 def handle_batch_analysis(contents, n_clicks, filename, model_choice):
@@ -1956,7 +1854,7 @@ def handle_batch_analysis(contents, n_clicks, filename, model_choice):
     Input("stream-start-button", "n_clicks"),
     Input("stream-reset-button", "n_clicks"),
     State("stream-count-slider", "value"),
-    State("model-selector", "value"),
+    State("model-selector", "data"),
     prevent_initial_call=True,
 )
 def handle_live_stream(start_clicks, reset_clicks, stream_count, model_choice):
@@ -1966,7 +1864,7 @@ def handle_live_stream(start_clicks, reset_clicks, stream_count, model_choice):
         return create_empty_state(
             "icon-live",
             "Stream not started",
-            "Set your stream size and speed, then click Start to watch simulated tweets get classified in real time.",
+            "Click Start to classify sample tweets.",
         )
 
     if not model_choice or not available_models:
