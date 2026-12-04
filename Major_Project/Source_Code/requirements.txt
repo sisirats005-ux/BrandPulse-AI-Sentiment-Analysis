@@ -10,7 +10,7 @@ nltk>=3.8
 # Deep learning (LSTM)
 
 # Dashboard & visualization (Plotly Dash)
-dash>=2.14
+dash>=2.18,<3  # 3.x/4.x restyle sliders and dropdowns and break assets/style.css
 dash-bootstrap-components>=1.5
 plotly>=5.17
 gunicorn>=21.0

@@ -113,7 +113,7 @@
 
   /* ---- Rail ---- */
   --rail-width: 216px;
-  --header-height: 60px;
+  --header-height: 0px;
 
   /* ---- Chart signature waveform (used by the header pulse trace) ---- */
   --pulse-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 140 40'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='140' y2='0' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0' stop-color='%23E3A23C'/%3E%3Cstop offset='0.5' stop-color='%234E8FE0'/%3E%3Cstop offset='1' stop-color='%23E3A23C'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M0,22 H36 L42,7 L49,34 L55,16 L61,22 H140' fill='none' stroke='url(%23g)' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
