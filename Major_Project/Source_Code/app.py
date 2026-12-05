@@ -79,7 +79,7 @@ SENTIMENT_COLORS = {
 # instead of a leftover white plotly_white box. CH1/CH2 = the two model
 # accent colors used throughout the CSS (amber / signal-blue).
 CHART_FONT_FAMILY = "IBM Plex Mono, ui-monospace, monospace"
-CHART_TEXT_COLOR = "#9BA3A7"
+CHART_TEXT_COLOR = "#D5DADC"
 CHART_GRID_COLOR = "rgba(255, 255, 255, 0.09)"
 CHART_DEFAULT_COLOR = "#E3A23C"
 CH1_COLOR = "#E3A23C"  # Logistic Regression
@@ -616,17 +616,13 @@ def create_inference_speed_chart(models: dict) -> go.Figure:
             marker=dict(color=colors),
             text=[f"{s:.2f}s" for s in speeds],
             textposition="outside",
+            cliponaxis=False,
         )
     )
-    test_size = items[0][2].get("test_set_size") if items else None
-    subtitle = f"Test set: {test_size:,} tweets" if test_size else ""
     fig.update_layout(
         xaxis=dict(
-            title=(
-                f"Inference time, seconds ({subtitle})"
-                if subtitle
-                else "Inference time (seconds)"
-            ),
+            title="Seconds (lower is better)",
+            range=[0, max(speeds, default=1) * 1.2 or 1],
             gridcolor="rgba(255,255,255,0.09)",
         ),
         yaxis=dict(gridcolor="rgba(0,0,0,0)"),
@@ -731,123 +727,19 @@ def create_radar_chart(models: dict) -> go.Figure:
     fig.update_layout(
         polar=dict(
             radialaxis=dict(
-                visible=True, range=[0, 100], gridcolor="rgba(255,255,255,0.09)"
+                visible=True,
+                range=[0, 100],
+                showticklabels=False,
+                gridcolor="rgba(255,255,255,0.09)",
             ),
             angularaxis=dict(gridcolor="rgba(255,255,255,0.09)"),
             bgcolor="rgba(0,0,0,0)",
         ),
-        **{**_COMPARE_LAYOUT_DEFAULTS, "margin": dict(l=40, r=40, t=24, b=24)},
+        **{**_COMPARE_LAYOUT_DEFAULTS, "margin": dict(l=70, r=70, t=60, b=30)},
     )
     return fig
 
 
-def _build_tradeoff_insight(models: dict) -> html.Div:
-    """Plain-language trade-off summary computed from the live metadata
-    numbers, so it never drifts out of sync with the charts above it."""
-    if "logistic_regression" not in models or "bilstm" not in models:
-        return html.Div()
-    lr = models["logistic_regression"]
-    ls = models["bilstm"]
-
-    speed_ratio = ls.get("inference_time_seconds_for_test_set", 1) / max(
-        lr.get("inference_time_seconds_for_test_set", 1), 1e-9
-    )
-    size_ratio = ls.get("approx_model_size_mb", 1) / max(
-        lr.get("approx_model_size_mb", 1), 1e-9
-    )
-    acc_gain_pts = (ls.get("accuracy", 0) - lr.get("accuracy", 0)) * 100
-
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.Span(className="bp-icon icon-comparison"),
-                    html.Span("Trade-off Insight", className="bp-insight-title"),
-                ],
-                className="bp-insight-header",
-            ),
-            html.Div(
-                [
-                    html.Div(
-                        [
-                            html.Div(
-                                [
-                                    html.Span(className="bp-model-dot a"),
-                                    html.Span(
-                                        lr.get("display_name", "Logistic Regression")
-                                    ),
-                                ],
-                                className="bp-insight-col-title",
-                            ),
-                            html.Ul(
-                                [
-                                    html.Li(
-                                        f"~{speed_ratio:.1f}× faster inference on the full test set."
-                                    ),
-                                    html.Li(
-                                        f"~{size_ratio:.1f}× smaller on disk ({lr.get('approx_model_size_mb', 0):.2f} MB vs {ls.get('approx_model_size_mb', 0):.2f} MB)."
-                                    ),
-                                    html.Li(
-                                        "Linear TF-IDF weights are directly inspectable, so predictions are easy to explain."
-                                    ),
-                                    html.Li(
-                                        "Best fit for real-time, low-latency, or resource-constrained deployment."
-                                    ),
-                                ],
-                                className="bp-insight-list",
-                            ),
-                        ],
-                        className="bp-insight-col model-a",
-                    ),
-                    html.Div(
-                        [
-                            html.Div(
-                                [
-                                    html.Span(className="bp-model-dot b"),
-                                    html.Span(ls.get("display_name", "BiLSTM")),
-                                ],
-                                className="bp-insight-col-title",
-                            ),
-                            html.Ul(
-                                [
-                                    html.Li(
-                                        f"+{acc_gain_pts:.1f} points of accuracy over Logistic Regression."
-                                    ),
-                                    html.Li(
-                                        f"Higher macro F1 ({ls.get('macro_f1', 0)*100:.1f}% vs {lr.get('macro_f1', 0)*100:.1f}%), capturing minority classes better."
-                                    ),
-                                    html.Li(
-                                        "Sequential context lets it pick up on word order and negation TF-IDF misses."
-                                    ),
-                                    html.Li(
-                                        "Best fit for accuracy-critical, offline / batch scenarios where latency matters less."
-                                    ),
-                                ],
-                                className="bp-insight-list",
-                            ),
-                        ],
-                        className="bp-insight-col model-b",
-                    ),
-                ],
-                className="bp-insight-columns",
-            ),
-            html.Div(
-                [
-                    html.Strong("Bottom line: "),
-                    f"Logistic Regression trades a few points of accuracy for roughly {speed_ratio:.0f}× the speed and a fraction of "
-                    f"the footprint, so it wins when latency or deployment cost matters. BiLSTM spends that extra time and memory "
-                    f"budget on {acc_gain_pts:.1f} points of accuracy and better minority-class F1, so it wins when correctness "
-                    f"matters more than response time.",
-                ],
-                className="bp-insight-verdict",
-            ),
-        ],
-        className="bp-insight-panel",
-    )
-
-
-# ============================================================================
-# PRECOMPUTED STATIC CONTENT (computed once at startup)
 # ----------------------------------------------------------------------------
 # The Overview, Model Comparison, Error Analysis, and About tabs render data
 # that never changes at runtime (dataset metadata, stored metrics, error
@@ -855,7 +747,6 @@ def _build_tradeoff_insight(models: dict) -> html.Div:
 # building them once here keeps tab switching instant and avoids redundant
 # CSV reads / figure construction.
 # ============================================================================
-
 
 def _build_overview_kpis() -> list:
     if not metadata:
@@ -1046,7 +937,6 @@ def _build_comparison_content() -> html.Div:
                 },
             ),
             charts,
-            _build_tradeoff_insight(models),
         ]
     )
 

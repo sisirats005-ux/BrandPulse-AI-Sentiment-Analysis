@@ -36,8 +36,8 @@
   /* alias used by a couple of legacy selectors */
   --ink-text-dim: #7C8589;
   --text-primary: #EDEFEE;
-  --text-secondary: #9BA3A7;
-  --text-tertiary: #6C7478;
+  --text-secondary: #C3CACD;
+  --text-tertiary: #A3ACB0;
 
   /* ---- Signature dual-channel accent (model identity) ----
      CH1 amber = TF-IDF + Logistic Regression, CH2 blue = BiLSTM. Same pairing
@@ -1786,3 +1786,6 @@ textarea {
 .bp-insight-verdict strong {
   color: var(--text-primary);
 }
+/* Readability */
+.bp-kpi-label { font-size: 12px; color: var(--text-secondary); }
+.rc-slider-mark-text { font-size: 12px !important; }
